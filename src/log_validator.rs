@@ -115,7 +115,7 @@ impl LogValidator {
         let mut len = 0;
         let mut found_code = false;
         while let Some(ch) = line.peek() {
-            if !ch.is_ascii_alphabetic() {
+            if !ch.is_ascii_alphanumeric() && ch != b'_' {
                 break;
             }
 
@@ -186,7 +186,7 @@ impl LogValidator {
             expected = Expected::None;
 
             match ch {
-                ch if ch.is_ascii_alphabetic() => {
+                ch if ch.is_ascii_alphanumeric() => {
                     let Some(code) = self.extract_code(line) else {
                         self.report_error(line, "Expected code there.");
                         return Err(ParseError::General.into());
