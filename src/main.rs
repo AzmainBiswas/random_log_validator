@@ -1,99 +1,203 @@
-use std::env;
-use std::io::{BufWriter, Write};
-use std::process::ExitCode;
+use iced::Event::Keyboard;
+use iced::alignment::Horizontal;
+use iced::widget::{Space, button, column, text, container, row, scrollable, text_editor, tooltip};
+use iced::{Element, Length, Settings, Subscription, Task, Theme};
+use iced::keyboard::{self, Key};
 
-use crate::log_validator::validate_random_log;
-use crate::screen_validator::validate_screens;
-
-mod error;
-mod log_validator;
-mod screen_validator;
-
-fn usage(program: &str) {
-    println!("USAGE: {} <OPTIONS> [file_path]", program);
-    println!("     OPTIONS:");
-    println!("             -r    validate random log file.");
-    println!("             -s    validate screen log file.");
-    println!("             -h    help");
+fn main() -> iced::Result {
+    iced::application(
+        App::default,
+        App::update,
+        App::view,
+    )
+    .title(App::title)
+    .resizable(true)
+    .theme(App::theme)
+    .subscription(App::subscription)
+    .settings(Settings::default())
+    .run()
 }
 
-fn main() -> ExitCode {
-    let args: Vec<String> = env::args().collect();
-    let Some(option) = args.get(1) else {
-        eprintln!("ERROR: provide a option");
-        usage(args.get(0).unwrap());
-        return ExitCode::FAILURE;
-    };
-    let Some(file_path) = args.get(2) else {
-        eprintln!("ERROR: provide a file path");
-        usage(args.get(0).unwrap());
-        return ExitCode::FAILURE;
-    };
-
-    match option.as_str() {
-        "-h" => {
-            usage(args.get(0).unwrap());
-        },
-        "-r" => {
-            return validate_random_log(&file_path, 1 << 20);
-        },
-        "-s" => {
-            return validate_screens(file_path, 1 << 20);
-        },
-        _ => {
-            eprintln!("ERROR: provide a valid option");
-            usage(args.get(0).unwrap());
-            return ExitCode::FAILURE;
-        }
-    };
-    ExitCode::SUCCESS
+struct App {
+    is_dark: bool,
+    content: text_editor::Content,
+    random_log_messages: text_editor::Content,
+    screen_log_messages: text_editor::Content,
 }
 
-struct ProgressBar {
-    bar_size: usize,
-
-    total: usize,
-    current: usize,
-    last_persentage: i32,
+#[derive(Debug, Clone)]
+enum Message {
+    ToggleTheme,
+    ContentAction(text_editor::Action),
+    ClickedRandomLogBtn,
+    ClickedScreenLogBtn,
+    Clear,
+    RandomLogAction(text_editor::Action),
+    ScreenLogAction(text_editor::Action),
 }
 
-impl ProgressBar {
-    fn new(total: usize, bar_size: usize) -> Self {
+impl Default for App {
+    fn default() -> Self {
         Self {
-            bar_size: bar_size,
-            total: total,
-            current: 0,
-            last_persentage: -1,
+            is_dark: true,
+            content: text_editor::Content::new(),
+            random_log_messages: text_editor::Content::new(),
+            screen_log_messages: text_editor::Content::new(),
+        }
+    }
+}
+
+impl App {
+    fn title(&self) -> String {
+        "log validator".to_string()
+    }
+
+    fn update(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::ToggleTheme => {
+                if self.is_dark {
+                    self.is_dark = false
+                } else {
+                    self.is_dark = true
+                }
+                Task::none()
+            }
+            Message::Clear => {
+                //TODO(azmain): check if any task is running. is not then only clean
+                self.content = text_editor::Content::new();
+                self.random_log_messages = text_editor::Content::new();
+                self.screen_log_messages = text_editor::Content::new();
+                Task::none()
+            }
+            Message::ContentAction(action) => {
+                self.content.perform(action);
+                Task::none()
+            }
+            Message::ClickedRandomLogBtn => {
+                self.random_log_messages = text_editor::Content::with_text("random log button pressed\n");
+                Task::none()
+            }
+            Message::ClickedScreenLogBtn => {
+                self.screen_log_messages = text_editor::Content::with_text("screen log button pressed\n");
+                Task::none()
+            }
+            Message::RandomLogAction(action) => {
+                if !action.is_edit() {
+                    self.random_log_messages.perform(action);
+                }
+                Task::none()
+            }
+            Message::ScreenLogAction(action) => {
+                if !action.is_edit() {
+                    self.screen_log_messages.perform(action);
+                }
+                Task::none()
+            }
         }
     }
 
-    fn process_bar(
-        &mut self,
-        out: &mut BufWriter<std::io::StdoutLock>,
-        current: usize,
-        precision: usize,
-    ) {
-        self.current = current;
+    fn subscription(&self) -> Subscription<Message> {
+        keyboard::listen().filter_map(Self::handel_key_event)
+    }
 
-        let scale = 10usize.pow(precision as u32);
-        let pct = self.current * 100 * scale / self.total;
-        if self.last_persentage >= pct as i32 {
-            return;
+    fn handel_key_event(event: keyboard::Event) -> Option<Message> {
+        let keyboard::Event::KeyPressed { key, modifiers, .. } = event else {
+            return None;
+        };
+
+        match key.as_ref() {
+            Key::Character("r") if modifiers.control() => Some(Message::ClickedRandomLogBtn),
+            Key::Character("s") if modifiers.control() => Some(Message::ClickedScreenLogBtn),
+            Key::Character("c") if modifiers.control() => Some(Message::Clear),
+            _ => None,
         }
+    }
 
-        let fill = self.current * self.bar_size / self.total;
-        let bar = "=".repeat(fill) + &" ".repeat(self.bar_size - fill);
-        write!(
-            out,
-            "\x1b[2KProgress [{b}] {p:.precision$}%\r",
-            b = bar,
-            p = pct as f32 / scale as f32
+    fn view(&self) -> Element<'_, Message> {
+        let theme_toggle = button("toggle theme").on_press(Message::ToggleTheme);
+
+        let log_input = text_editor(&self.content)
+            .on_action(Message::ContentAction)
+            .placeholder("random log / screen log text")
+            .font(iced::Font::MONOSPACE)
+            .padding(10);
+
+        let random_log_submit = action_button(
+            "random log",
+            "validate random log",
+            // None
+            Some(Message::ClickedRandomLogBtn)
+        );
+        let screen_log_submit = action_button(
+            "screen log",
+            "validate screen log",
+            // None
+            Some(Message::ClickedScreenLogBtn)
+        );
+        let button_container = container(
+            row![random_log_submit, screen_log_submit]
+                .spacing(10)
+                .padding(10),
         )
-        .expect("ERROR: unable to write to stdout");
-        if pct == 100 * scale {
-            write!(out, "\n").expect("ERROR: unable to write to stdout");
-        }
-        out.flush().expect("ERROR: unable to flush the stdout.");
-        self.last_persentage = pct as i32;
+        .center(Length::Fill);
+
+        let r_message = message_box(&self.random_log_messages, "Random log message", Message::RandomLogAction);
+        let s_message = message_box(&self.screen_log_messages, "Screen log message", Message::ScreenLogAction);
+
+        let message_container = container(row![r_message, s_message].spacing(10)).padding(10);
+
+        scrollable(
+            column![
+                container(theme_toggle)
+                    .width(Length::Fill)
+                    .align_x(Horizontal::Right),
+                log_input,
+                button_container,
+                message_container
+            ]
+            .spacing(10)
+            .padding(10),
+        )
+        .into()
     }
+
+    fn theme(&self) -> Theme {
+        if self.is_dark {
+            Theme::Dark
+        } else {
+            Theme::Light
+        }
+    }
+}
+
+// button("random log").on_press_maybe(Some(Message::ClickedRandomLogBtn));
+fn action_button<'a>(btn_name: &'a str, tips: &'a str, on_press: Option<Message>) -> Element<'a, Message> {
+    tooltip(
+        button(btn_name).on_press_maybe(on_press).padding(10),
+        container(tips).style(container::bordered_box).padding(10),
+        tooltip::Position::Bottom,
+    )
+    .into()
+}
+
+// add title
+fn message_box<'a>(
+    content: &'a text_editor::Content,
+    title: &'a str,
+    on_edit: impl Fn(text_editor::Action) -> Message + 'a,
+) -> Element<'a, Message> {
+    if content.is_empty() {
+        return Space::new().into();
+    }
+
+    column![
+        //TODO(azmain): change the color based on errors.
+        text(title).size(20).style(text::primary),
+        text_editor(content)
+            .on_action(on_edit)
+            .font(iced::Font::MONOSPACE)
+            .height(iced::Length::Shrink)
+    ]
+    .spacing(10)
+    .into()
 }
