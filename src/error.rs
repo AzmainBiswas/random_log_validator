@@ -1,19 +1,15 @@
-use std::fmt;
+use std::sync::Arc;
 
-pub(crate) type Error = Box<dyn std::error::Error>;
 pub(crate) type Result<T> = std::result::Result<T, Error>;
 
-#[derive(Debug)]
-pub enum ParseError {
-    General
+#[derive(Debug, Clone)]
+pub enum Error {
+    DialogClosed,
+    IO(Arc<std::io::Error>),
+    LogParseError {
+        line: Vec<u8>,
+        error_column_number: usize,
+        message: String,
+    },
 }
 
-impl fmt::Display for ParseError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            ParseError::General => write!(f, "ERROR"),
-        }
-    }
-}
-
-impl std::error::Error for ParseError {}
