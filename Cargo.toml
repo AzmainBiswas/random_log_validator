@@ -6,7 +6,7 @@ authors = [ "Azmain Biswas" ]
 license = "MIT"
 
 [dependencies]
-# serde      = "1.0"
-# serde_json = "1.0.154"
+serde      = "1.0"
+serde_json = "1.0.154"
 iced       = { version = "0.14", features = ["debug", "tokio"] }
 rfd        = "0.18"

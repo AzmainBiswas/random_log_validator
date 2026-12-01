@@ -5,6 +5,7 @@ use std::{
 use std::sync::Arc;
 
 use crate::{
+    ValidateResult,
     cli_progress::ProgressBar,
     error::{Error, Result},
 };
@@ -74,10 +75,10 @@ impl LogValidator {
         }
     }
 
-    pub fn rais_error(line: &Line, message: String) -> Error {
-        Error::LogParseError {
+    fn rais_error(line: &Line, message: String) -> Error {
+        Error::RandomLogParseError {
             line: line.data.to_vec(),
-            error_column_number: line.curser,
+            error_column: line.curser,
             message: message,
         }
     }
@@ -269,7 +270,7 @@ impl LogValidator {
     }
 }
 
-pub fn random_log_validate_file(path: &PathBuf, on_progress: impl FnMut(f32)) -> Result<LogValidator> {
+pub fn random_log_validate_file(path: &PathBuf, on_progress: &mut dyn FnMut(f32)) -> Result<ValidateResult> {
     let file_size: u64 = fs::metadata(path)
         .map_err(|e| Error::IO(Arc::new(e)))?
         .len();
@@ -278,7 +279,7 @@ pub fn random_log_validate_file(path: &PathBuf, on_progress: impl FnMut(f32)) ->
     random_log_validate(reader, file_size, on_progress)
 }
 
-pub fn random_log_validate_text(text: String, on_progress: impl FnMut(f32)) -> Result<LogValidator> {
+pub fn random_log_validate_text(text: String, on_progress: &mut dyn FnMut(f32)) -> Result<ValidateResult> {
     let len = text.len() as u64;
     random_log_validate(Cursor::new(text), len, on_progress)
 }
@@ -286,8 +287,8 @@ pub fn random_log_validate_text(text: String, on_progress: impl FnMut(f32)) -> R
 fn random_log_validate<R: BufRead>(
     mut reader: R,
     total_bytes: u64,
-    mut on_progress: impl FnMut(f32),
-) -> Result<LogValidator> {
+    on_progress: &mut dyn FnMut(f32),
+) -> Result<ValidateResult> {
     on_progress(0.0);
     let mut last_percent: u32 = 0;
     let mut processed: u64 = 0;
@@ -310,7 +311,10 @@ fn random_log_validate<R: BufRead>(
     }
 
     on_progress(1.0);
-    Ok(log_validator)
+    Ok(ValidateResult { 
+        parsed_round: Some(log_validator.total_round), 
+        parsed_win: Some(log_validator.total_win),
+    })
 }
 
 //TODO: report error properly

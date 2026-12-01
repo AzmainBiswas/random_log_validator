@@ -14,11 +14,13 @@ use iced::widget::{
 use iced::{Element, Length, Settings, Subscription, Task, Theme};
 
 use crate::error::{Error, Result};
-use crate::log_validator::{LogValidator, random_log_validate_file, random_log_validate_text};
+use crate::log_validator::{random_log_validate_file, random_log_validate_text};
+use crate::screen_validator::{screen_log_validate_file, screen_log_validate_text};
 
 mod cli_progress;
 mod error;
 mod log_validator;
+mod screen_validator;
 
 fn main() -> iced::Result {
     iced::application(App::default, App::update, App::view)
@@ -36,8 +38,7 @@ struct App {
     random_log_messages: text_editor::Content,
     screen_log_messages: text_editor::Content,
     dropped_file: PathBuf,
-    random_log_finished: String,
-    screen_log_finished: String,
+    finished_file: Option<PathBuf>,
     progress: f32,
 }
 
@@ -51,7 +52,10 @@ enum Message {
     RandomLogAction(text_editor::Action),
     ScreenLogAction(text_editor::Action),
     FileDropped(PathBuf),
-    ValidationDone(Result<LogValidator>),
+    LogValidationDone {
+        log: Result<ValidateResult>,
+        file: Option<PathBuf>,
+    },
     ValidateProgress(f32),
 }
 
@@ -63,8 +67,7 @@ impl Default for App {
             random_log_messages: text_editor::Content::new(),
             screen_log_messages: text_editor::Content::new(),
             dropped_file: PathBuf::new(),
-            random_log_finished: String::new(),
-            screen_log_finished: String::new(),
+            finished_file: None,
             progress: 0.0,
         }
     }
@@ -77,7 +80,7 @@ impl App {
 
     fn clear_all(&mut self) {
         if self.progress > 0.0 && self.progress < 1.0 {
-            return
+            return;
         }
         self.content = text_editor::Content::new();
         self.dropped_file.clear();
@@ -86,9 +89,10 @@ impl App {
 
     fn clear_result(&mut self) {
         if self.progress > 0.0 && self.progress < 1.0 {
-            return
+            return;
         }
         self.progress = 0.0;
+        self.finished_file = None;
         self.random_log_messages = text_editor::Content::new();
         self.screen_log_messages = text_editor::Content::new();
     }
@@ -122,30 +126,39 @@ impl App {
                 self.clear_result();
                 let droped = &self.dropped_file;
                 let input_content = &self.content.text();
-
-                gui_validate_random_log(droped, input_content)
+                gui_validate_log(droped, input_content, random_log_validate_file, random_log_validate_text)
             }
             Message::ClickedScreenLogBtn => {
-                self.screen_log_messages =
-                    text_editor::Content::with_text("screen log button pressed\n");
-                Task::none()
+                self.clear_result();
+                let droped = &self.dropped_file;
+                let input_content = &self.content.text();
+                gui_validate_log(droped, input_content, screen_log_validate_file, screen_log_validate_text)
             }
-            Message::ValidationDone(done) => {
-                //TODO: handle properly
-                match done {
-                    Ok(result) => {
-                        self.random_log_messages = text_editor::Content::with_text(&format!(
+            Message::LogValidationDone { log, file } => match log {
+                Ok(log) => {
+                    self.dropped_file.clear();
+
+                    if log.parsed_win.is_some() {
+                        let m = format!(
                             "Parsed Round: {}\nParsed win  : {}",
-                            result.total_round, result.total_win
-                        ));
-                        Task::none()
-                    }
-                    Err(e) => {
-                        println!("{:?}", e);
-                        Task::none()
-                    }
+                            log.parsed_round.unwrap_or_default(),
+                            log.parsed_win.unwrap_or_default()
+                        );
+                        self.random_log_messages = text_editor::Content::with_text(&m);
+                    } else {
+                        let m = format!("Parsed Round: {}", log.parsed_round.unwrap_or_default());
+                        self.screen_log_messages = text_editor::Content::with_text(&m);
+                    };
+
+                    self.finished_file = file;
+                    Task::none()
                 }
-            }
+                //TODO(azmain): handle properly.
+                Err(e) => {
+                    println!("{:?}", e);
+                    Task::none()
+                }
+            },
             Message::ValidateProgress(p) => {
                 self.progress = p;
                 Task::none()
@@ -198,17 +211,19 @@ impl App {
             .font(iced::Font::MONOSPACE)
             .padding(10);
 
+        let busy = self.progress > 0.0 && self.progress < 1.0;
+
         let random_log_submit = action_button(
             "random log",
             "validate random log",
-            // None
-            Some(Message::ClickedRandomLogBtn),
+            busy,
+            Message::ClickedRandomLogBtn,
         );
         let screen_log_submit = action_button(
             "screen log",
             "validate screen log",
-            // None
-            Some(Message::ClickedScreenLogBtn),
+            busy,
+            Message::ClickedScreenLogBtn,
         );
         let droped_file: Element<'_, Message> = if self.dropped_file.is_empty() {
             Space::new().into()
@@ -239,11 +254,13 @@ impl App {
         let r_message = message_box(
             &self.random_log_messages,
             "Random log message",
+            self.finished_file.as_ref(),
             Message::RandomLogAction,
         );
         let s_message = message_box(
             &self.screen_log_messages,
             "Screen log message",
+            self.finished_file.as_ref(),
             Message::ScreenLogAction,
         );
 
@@ -275,14 +292,16 @@ impl App {
     }
 }
 
-// button("random log").on_press_maybe(Some(Message::ClickedRandomLogBtn));
 fn action_button<'a>(
     btn_name: &'a str,
     tips: &'a str,
-    on_press: Option<Message>,
+    is_busy: bool,
+    on_press: Message,
 ) -> Element<'a, Message> {
     tooltip(
-        button(btn_name).on_press_maybe(on_press).padding(10),
+        button(btn_name)
+            .on_press_maybe(if is_busy { None } else { Some(on_press) })
+            .padding(10),
         container(tips).style(container::rounded_box).padding(10),
         tooltip::Position::Bottom,
     )
@@ -293,15 +312,28 @@ fn action_button<'a>(
 fn message_box<'a>(
     content: &'a text_editor::Content,
     title: &'a str,
+    file_path: Option<&'a PathBuf>,
     on_edit: impl Fn(text_editor::Action) -> Message + 'a,
 ) -> Element<'a, Message> {
     if content.is_empty() {
         return Space::new().into();
     }
 
+    let file_container: Element<'a, Message> = match file_path {
+        Some(p) => {
+            let path = p.to_str().unwrap_or("can't conver to string");
+            container(text(format!("File: {}", path)).font(iced::Font::MONOSPACE))
+                .padding(10)
+                .style(container::bordered_box)
+                .into()
+        }
+        None => Space::new().into(),
+    };
+
     column![
-        //TODO(azmain): change the color based on errors.
+        //TODO(azmain): change the color based on errors
         text(title).size(20).style(text::primary),
+        file_container,
         text_editor(content)
             .on_action(on_edit)
             .font(iced::Font::MONOSPACE)
@@ -311,16 +343,23 @@ fn message_box<'a>(
     .into()
 }
 
-// async fn file_pick(title: &str) -> Option<Arc<String>> {
-//     let handle = rfd::AsyncFileDialog::new()
-//         .set_title(title)
-//         .pick_file()
-//         .await;
-//
-//     handle.map(|f| Arc::new(f.file_name()))
-// }
+#[derive(Debug, Clone)]
+pub struct ValidateResult {
+    parsed_round: Option<u64>,
+    parsed_win: Option<u64>,
+}
 
-fn gui_validate_random_log(droped_path: &PathBuf, input_content: &str) -> Task<Message> {
+fn gui_validate_log<FnFile, FnText>(
+    droped_path: &PathBuf, 
+    input_content: &str,
+    validate_file: FnFile,
+    validate_text: FnText,
+) -> Task<Message> 
+where
+    FnFile: FnOnce(&PathBuf, &mut dyn FnMut(f32)) -> Result<ValidateResult> + Send + 'static,
+    FnText: FnOnce(String, &mut dyn FnMut(f32)) -> Result<ValidateResult> + Send + 'static,
+
+{
     // 1. check dropped path
     // 2. if dropped path is empty, check input content
     // 3. if input content is empty, file picker
@@ -332,30 +371,42 @@ fn gui_validate_random_log(droped_path: &PathBuf, input_content: &str) -> Task<M
             let source = match resolve_source(dropped, content).await {
                 Ok(s) => s,
                 Err(e) => {
-                    let _ = output.send(Message::ValidationDone(Err(e))).await;
+                    let _ = output
+                        .send(Message::LogValidationDone {
+                            log: Err(e),
+                            file: None,
+                        })
+                        .await;
                     return;
                 }
             };
 
-            let (done_tx, done_rx) = oneshot::channel::<Result<LogValidator>>();
+            let (done_tx, done_rx) =
+                oneshot::channel::<(Result<ValidateResult>, Option<PathBuf>)>();
             let mut progress_tx = output.clone();
 
             // os thread
             thread::spawn(move || {
-                let on_progress = |p: f32| {
+                let mut on_progress = |p: f32| {
                     let _ = progress_tx.try_send(Message::ValidateProgress(p));
                 };
 
-                let result = match source {
-                    Source::File(path_buf) => random_log_validate_file(&path_buf, on_progress),
-                    Source::Text(text) => random_log_validate_text(text, on_progress),
-                };
+                let mut working_file = None;
 
-                let _ = done_tx.send(result);
+                let result = match source {
+                    Source::File(path_buf) => {
+                        working_file = Some(path_buf);
+                        validate_file(&working_file.as_ref().unwrap(), &mut on_progress)
+                    }
+                    Source::Text(text) => validate_text(text, &mut on_progress),
+                };
+                let _ = done_tx.send((result, working_file));
             });
 
-            if let Ok(result) = done_rx.await {
-                let _ = output.send(Message::ValidationDone(result)).await;
+            if let Ok((log, file)) = done_rx.await {
+                let _ = output
+                    .send(Message::LogValidationDone { log, file })
+                    .await;
             }
         }),
         |msg| msg,
