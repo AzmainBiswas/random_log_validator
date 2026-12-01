@@ -1,3 +1,13 @@
+// MIT: Licence
+// Azmain Biswas
+//
+//
+// - [ ] Show validation error.
+// - [ ] ERROR(azmain): if win are not present at the end, then also it will pass. fix that.
+// - [ ] ERROR(azmain): if round number is not found. then it is not easing errors. in screen log
+// - [ ] Logging System. bup the logs in a file
+//
+
 use std::path::PathBuf;
 use std::thread;
 
@@ -12,8 +22,9 @@ use iced::widget::{
     Space, button, column, container, progress_bar, row, scrollable, text, text_editor, tooltip,
 };
 use iced::{Element, Length, Settings, Subscription, Task, Theme};
+use iced_selection::{rich_text, span};
 
-use crate::error::{Error, Result};
+use crate::error::{Error, RandomLogParseError, Result, ScreenLogParserError};
 use crate::log_validator::{random_log_validate_file, random_log_validate_text};
 use crate::screen_validator::{screen_log_validate_file, screen_log_validate_text};
 
@@ -32,11 +43,23 @@ fn main() -> iced::Result {
         .run()
 }
 
+enum LogType {
+    Random,
+    Screen,
+    ErrorRandomLog,
+    ErrorScreenLog,
+    IoError,
+}
+
 struct App {
     is_dark: bool,
+    is_busy: bool,
     content: text_editor::Content,
-    random_log_messages: text_editor::Content,
-    screen_log_messages: text_editor::Content,
+    log_result: Option<ValidateResult>,
+    log_type: Option<LogType>,
+    random_log_error: Option<RandomLogParseError>,
+    screen_log_error: Option<ScreenLogParserError>,
+    io_error_message: Option<String>,
     dropped_file: PathBuf,
     finished_file: Option<PathBuf>,
     progress: f32,
@@ -49,8 +72,6 @@ enum Message {
     ClickedRandomLogBtn,
     ClickedScreenLogBtn,
     Clear,
-    RandomLogAction(text_editor::Action),
-    ScreenLogAction(text_editor::Action),
     FileDropped(PathBuf),
     LogValidationDone {
         log: Result<ValidateResult>,
@@ -63,9 +84,13 @@ impl Default for App {
     fn default() -> Self {
         Self {
             is_dark: true,
+            is_busy: false,
             content: text_editor::Content::new(),
-            random_log_messages: text_editor::Content::new(),
-            screen_log_messages: text_editor::Content::new(),
+            log_result: None,
+            log_type: None,
+            random_log_error: None,
+            screen_log_error: None,
+            io_error_message: None,
             dropped_file: PathBuf::new(),
             finished_file: None,
             progress: 0.0,
@@ -78,8 +103,9 @@ impl App {
         "log validator".to_string()
     }
 
+    // review(azmain): if the progress is half way and error occur then this will be failed.
     fn clear_all(&mut self) {
-        if self.progress > 0.0 && self.progress < 1.0 {
+        if self.is_busy {
             return;
         }
         self.content = text_editor::Content::new();
@@ -87,14 +113,19 @@ impl App {
         self.clear_result();
     }
 
+    // review(azmain): if the progress is half way and error occur then this will be failed.
     fn clear_result(&mut self) {
-        if self.progress > 0.0 && self.progress < 1.0 {
+        if self.is_busy {
             return;
         }
         self.progress = 0.0;
         self.finished_file = None;
-        self.random_log_messages = text_editor::Content::new();
-        self.screen_log_messages = text_editor::Content::new();
+        self.log_result = None;
+        self.log_type = None;
+        self.io_error_message = None;
+        self.random_log_error = None;
+        self.screen_log_error = None;
+        self.is_busy = false;
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
@@ -108,7 +139,6 @@ impl App {
                 Task::none()
             }
             Message::Clear => {
-                //TODO(azmain): check if any task is running. is not then only clean
                 self.clear_all();
                 Task::none()
             }
@@ -124,55 +154,65 @@ impl App {
             }
             Message::ClickedRandomLogBtn => {
                 self.clear_result();
+                self.log_type = Some(LogType::Random);
+                self.is_busy = true;
                 let droped = &self.dropped_file;
                 let input_content = &self.content.text();
-                gui_validate_log(droped, input_content, random_log_validate_file, random_log_validate_text)
+                gui_validate_log(
+                    droped,
+                    input_content,
+                    random_log_validate_file,
+                    random_log_validate_text,
+                )
             }
             Message::ClickedScreenLogBtn => {
                 self.clear_result();
+                self.log_type = Some(LogType::Screen);
+                self.is_busy = true;
                 let droped = &self.dropped_file;
                 let input_content = &self.content.text();
-                gui_validate_log(droped, input_content, screen_log_validate_file, screen_log_validate_text)
+                gui_validate_log(
+                    droped,
+                    input_content,
+                    screen_log_validate_file,
+                    screen_log_validate_text,
+                )
             }
-            Message::LogValidationDone { log, file } => match log {
-                Ok(log) => {
-                    self.dropped_file.clear();
-
-                    if log.parsed_win.is_some() {
-                        let m = format!(
-                            "Parsed Round: {}\nParsed win  : {}",
-                            log.parsed_round.unwrap_or_default(),
-                            log.parsed_win.unwrap_or_default()
-                        );
-                        self.random_log_messages = text_editor::Content::with_text(&m);
-                    } else {
-                        let m = format!("Parsed Round: {}", log.parsed_round.unwrap_or_default());
-                        self.screen_log_messages = text_editor::Content::with_text(&m);
-                    };
-
-                    self.finished_file = file;
-                    Task::none()
+            Message::LogValidationDone { log, file } => {
+                match log {
+                    Ok(log) => {
+                        self.dropped_file.clear();
+                        self.log_result = Some(log);
+                        self.finished_file = file;
+                    }
+                    Err(error) => {
+                        match error {
+                            Error::RandomLogParseError(random_log_parse_error) => {
+                                self.random_log_error = Some(random_log_parse_error);
+                                self.log_type = Some(LogType::ErrorRandomLog);
+                            }
+                            Error::ScreenLogParserError(screen_log_parser_error) => {
+                                self.screen_log_error = Some(screen_log_parser_error);
+                                self.log_type = Some(LogType::ErrorScreenLog);
+                            }
+                            Error::IO(io_error) => {
+                                self.log_type = Some(LogType::IoError);
+                                self.io_error_message = Some(format!(
+                                    "Error: while in file: {e}",
+                                    e = io_error.get_ref().unwrap()
+                                ));
+                            }
+                            //TODO(azmain): put it in a log file
+                            _ => {}
+                        }
+                    }
                 }
-                //TODO(azmain): handle properly.
-                Err(e) => {
-                    println!("{:?}", e);
-                    Task::none()
-                }
-            },
+                self.progress = 0.0;
+                self.is_busy = false;
+                Task::none()
+            }
             Message::ValidateProgress(p) => {
                 self.progress = p;
-                Task::none()
-            }
-            Message::RandomLogAction(action) => {
-                if !action.is_edit() {
-                    self.random_log_messages.perform(action);
-                }
-                Task::none()
-            }
-            Message::ScreenLogAction(action) => {
-                if !action.is_edit() {
-                    self.screen_log_messages.perform(action);
-                }
                 Task::none()
             }
         }
@@ -208,27 +248,28 @@ impl App {
         let log_input = text_editor(&self.content)
             .on_action(Message::ContentAction)
             .placeholder("random log / screen log text")
+            .wrapping(text::Wrapping::Glyph)
             .font(iced::Font::MONOSPACE)
+            .min_height(100)
+            .max_height(200)
             .padding(10);
-
-        let busy = self.progress > 0.0 && self.progress < 1.0;
 
         let random_log_submit = action_button(
             "random log",
             "validate random log",
-            busy,
+            self.is_busy,
             Message::ClickedRandomLogBtn,
         );
         let screen_log_submit = action_button(
             "screen log",
             "validate screen log",
-            busy,
+            self.is_busy,
             Message::ClickedScreenLogBtn,
         );
         let droped_file: Element<'_, Message> = if self.dropped_file.is_empty() {
             Space::new().into()
         } else {
-            let path = self.dropped_file.to_string_lossy();
+            let path = self.dropped_file.display().to_string();
             container(tooltip(
                 container(text(path))
                     .style(container::bordered_box)
@@ -249,22 +290,25 @@ impl App {
         )
         .center(Length::Fill);
 
-        let progress = progress_bar(0.0..=1.0, self.progress);
+        let progress: Element<'_, Message> = if self.progress == 0.0 {
+            Space::new().into()
+        } else {
+            progress_bar(0.0..=1.0, self.progress).girth(20).into()
+        };
 
-        let r_message = message_box(
-            &self.random_log_messages,
-            "Random log message",
+        //fix: chnage every function
+        let log_message = message_box(
+            self.is_busy,
+            &self.log_result,
+            &self.log_type,
+            &self.random_log_error,
+            &self.screen_log_error,
+            &self.io_error_message,
             self.finished_file.as_ref(),
-            Message::RandomLogAction,
-        );
-        let s_message = message_box(
-            &self.screen_log_messages,
-            "Screen log message",
-            self.finished_file.as_ref(),
-            Message::ScreenLogAction,
+            &self.theme(),
         );
 
-        let message_container = container(row![r_message, s_message].spacing(10)).padding(10);
+        let message_container = container(log_message).padding(10);
 
         scrollable(
             column![
@@ -308,38 +352,162 @@ fn action_button<'a>(
     .into()
 }
 
-// add title
-fn message_box<'a>(
-    content: &'a text_editor::Content,
+fn mk_title<'a>(
     title: &'a str,
-    file_path: Option<&'a PathBuf>,
-    on_edit: impl Fn(text_editor::Action) -> Message + 'a,
+    style: impl Fn(&Theme) -> iced::widget::text::Style + 'a,
 ) -> Element<'a, Message> {
-    if content.is_empty() {
+    container(
+        text(title)
+            .font(iced::Font {
+                weight: iced::font::Weight::Bold,
+                ..iced::Font::MONOSPACE
+            })
+            .size(28)
+            .style(style),
+    )
+    .padding(10)
+    .center(Length::Fill)
+    .into()
+}
+
+//TODO(azmain): finish this
+fn message_box<'a>(
+    is_busy: bool,
+    log_result: &'a Option<ValidateResult>,
+    log_type: &'a Option<LogType>,
+    random_log_error: &'a Option<RandomLogParseError>,
+    screen_log_error: &'a Option<ScreenLogParserError>,
+    io_error_massage: &'a Option<String>,
+    file_path: Option<&'a PathBuf>,
+    theme: &Theme,
+) -> Element<'a, Message> {
+    if log_type.is_none() || is_busy {
         return Space::new().into();
     }
 
-    let file_container: Element<'a, Message> = match file_path {
+    let file_name: Element<'a, Message> = match file_path {
+        // TODO(azmian): file name clickable?
+        // open crate -> open::that send massage
         Some(p) => {
-            let path = p.to_str().unwrap_or("can't conver to string");
+            let path = p.display().to_string();
             container(text(format!("File: {}", path)).font(iced::Font::MONOSPACE))
-                .padding(10)
+                .padding(5)
                 .style(container::bordered_box)
+                .width(Length::Fill)
                 .into()
         }
         None => Space::new().into(),
     };
 
-    column![
-        //TODO(azmain): change the color based on errors
-        text(title).size(20).style(text::primary),
-        file_container,
-        text_editor(content)
-            .on_action(on_edit)
+    let title: Element<'a, Message> = match log_type {
+        Some(LogType::Random) => mk_title("Random Log Message", text::primary),
+        Some(LogType::Screen) => mk_title("Screen Log Message", text::primary),
+        Some(LogType::ErrorRandomLog) => mk_title("Random Log Error", text::warning),
+        Some(LogType::ErrorScreenLog) => mk_title("Screen Log Error", text::warning),
+        None => Space::new().into(),
+        _ => mk_title("Error", text::warning),
+    };
+
+    // screen_log_error: &Option<ScreenLogParserError>,
+    // io_error_massage: &Option<String>,
+    //TODO(azmain): do something with message
+    let mut log: Element<'a, Message> = Space::new().into();
+    if log_result.is_some() {
+        log = mk_log_result(log_result.as_ref().unwrap());
+    } else if random_log_error.is_some() {
+        log = mk_random_log_error(random_log_error.as_ref().unwrap(), theme);
+    }
+
+    column![title, file_name, log].spacing(10).into()
+}
+
+// random_log_error: &Option<RandomLogParseError>,
+fn mk_random_log_error<'a>(
+    random_log_error: &'a RandomLogParseError,
+    theme: &Theme,
+) -> Element<'a, Message> {
+    let mut vec = Vec::new();
+    let warning = theme.palette().warning;
+    let line = &random_log_error.line;
+    let error_col = random_log_error.error_column.min(line.len());
+
+    let (pre, rest) = line.split_at(error_col);
+    let (bad, post) = rest.split_at(rest.len().min(1));
+
+    let pre_err = std::str::from_utf8(&pre).unwrap();
+    let post_err = std::str::from_utf8(&post).unwrap();
+    
+    let error_char = match bad.first() {
+        Some(&b) => char::from(b).to_string(),
+        None => "<EOL>".to_string(),
+    };
+
+    vec.push(span(pre_err));
+    vec.push(
+        span(format!("\n{}\n", error_char))
+            .font(iced::Font {
+                weight: iced::font::Weight::Semibold,
+                ..iced::Font::MONOSPACE
+            })
+            .color(warning),
+    );
+    vec.push(span(post_err));
+
+    vec.push(span("\n\n"));
+    vec.push(
+        span("Error: ")
+            .font(iced::Font {
+                weight: iced::font::Weight::Semibold,
+                ..iced::Font::MONOSPACE
+            })
+            .color(warning),
+    );
+    vec.push(span(&random_log_error.message));
+    vec.push(span("."));
+
+    container(
+        rich_text(vec)
             .font(iced::Font::MONOSPACE)
-            .height(iced::Length::Shrink)
-    ]
-    .spacing(10)
+            .on_link_click(iced::never)
+            .wrapping(text::Wrapping::Glyph)
+            .width(Length::Fill),
+    )
+    .style(container::bordered_box)
+    .padding(10)
+    .into()
+}
+
+// log_result: &Option<ValidateResult>,
+fn mk_log_result<'a>(validate_result: &'a ValidateResult) -> Element<'a, Message> {
+    let mut vec = Vec::new();
+
+    vec.push(span("Parsed Round:").font(iced::Font {
+        weight: iced::font::Weight::Semibold,
+        ..iced::Font::MONOSPACE
+    }));
+    vec.push(span(" "));
+    vec.push(span(format_number(validate_result.parsed_round.unwrap())));
+
+    if validate_result.parsed_win.is_some() {
+        vec.push(span("\n"));
+        vec.push(span("Parsed Win  :").font(iced::Font {
+            weight: iced::font::Weight::Bold,
+            ..iced::Font::MONOSPACE
+        }));
+
+        vec.push(span(" "));
+        vec.push(span(format_number(validate_result.parsed_win.unwrap())));
+    }
+
+    container(
+        rich_text(vec)
+            .font(iced::Font::MONOSPACE)
+            .on_link_click(iced::never)
+            .wrapping(text::Wrapping::Glyph)
+            .width(Length::Fill),
+    )
+    .style(container::bordered_box)
+    .padding(10)
     .into()
 }
 
@@ -350,15 +518,14 @@ pub struct ValidateResult {
 }
 
 fn gui_validate_log<FnFile, FnText>(
-    droped_path: &PathBuf, 
+    droped_path: &PathBuf,
     input_content: &str,
     validate_file: FnFile,
     validate_text: FnText,
-) -> Task<Message> 
+) -> Task<Message>
 where
     FnFile: FnOnce(&PathBuf, &mut dyn FnMut(f32)) -> Result<ValidateResult> + Send + 'static,
     FnText: FnOnce(String, &mut dyn FnMut(f32)) -> Result<ValidateResult> + Send + 'static,
-
 {
     // 1. check dropped path
     // 2. if dropped path is empty, check input content
@@ -404,9 +571,7 @@ where
             });
 
             if let Ok((log, file)) = done_rx.await {
-                let _ = output
-                    .send(Message::LogValidationDone { log, file })
-                    .await;
+                let _ = output.send(Message::LogValidationDone { log, file }).await;
             }
         }),
         |msg| msg,
@@ -434,4 +599,25 @@ async fn resolve_source(dropped: PathBuf, content: String) -> Result<Source> {
         .ok_or(Error::DialogClosed)?;
 
     Ok(Source::File(handle.path().to_path_buf()))
+}
+
+fn format_number(num: u64) -> String {
+    let s = num.to_string();
+    let formatted: String = s
+        .chars()
+        .rev()
+        .enumerate()
+        .flat_map(|(i, c)| {
+            if i > 0 && i % 3 == 0 {
+                vec![',', c]
+            } else {
+                vec![c]
+            }
+        })
+        .collect::<String>()
+        .chars()
+        .rev()
+        .collect();
+
+    formatted
 }

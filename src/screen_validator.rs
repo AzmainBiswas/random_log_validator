@@ -10,9 +10,7 @@ use serde::de::IgnoredAny;
 use serde_json;
 
 use crate::{
-    ValidateResult,
-    cli_progress::ProgressBar,
-    error::{Error, Result},
+    ValidateResult, cli_progress::ProgressBar, error::{Error, Result, ScreenLogParserError},
 };
 
 pub struct ScreenValidator {
@@ -31,12 +29,12 @@ impl ScreenValidator {
     }
 
     fn rais_error(data: &[u8], line: usize, column: usize, msg: &str) -> Error {
-        Error::ScreenLogParserError {
+        Error::ScreenLogParserError(ScreenLogParserError {
             data: data.to_vec(),
             error_line: line,
             error_column: column,
             maessage: msg.to_string(),
-        }
+        })
     }
 
     pub fn capture_screen(&mut self, buf: &[u8]) -> Result<()> {

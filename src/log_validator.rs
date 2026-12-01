@@ -5,9 +5,7 @@ use std::{
 use std::sync::Arc;
 
 use crate::{
-    ValidateResult,
-    cli_progress::ProgressBar,
-    error::{Error, Result},
+    ValidateResult, cli_progress::ProgressBar, error::{Error, RandomLogParseError, Result},
 };
 
 pub struct Line<'a> {
@@ -76,11 +74,11 @@ impl LogValidator {
     }
 
     fn rais_error(line: &Line, message: String) -> Error {
-        Error::RandomLogParseError {
+        Error::RandomLogParseError(RandomLogParseError {
             line: line.data.to_vec(),
             error_column: line.curser,
             message: message,
-        }
+        })
     }
 
     pub fn validate_single_line(&mut self, line: &[u8]) -> Result<()> {
@@ -163,7 +161,7 @@ impl LogValidator {
             }
             None => {
                 line.curser -= 1;
-                return Err(Self::rais_error(line, "Unexpected line end.".to_string()));
+                return Err(Self::rais_error(line, "Unexpected line end".to_string()));
             }
         }
     }
@@ -186,7 +184,7 @@ impl LogValidator {
                 Expected::CommaOrPound if ch != b',' && ch != b'#' => {
                     return Err(Self::rais_error(
                         line,
-                        "Expected \",\" or \"#\" here.".to_string(),
+                        "Expected \",\" or \"#\" here".to_string(),
                     ));
                 }
                 _ => {}
@@ -198,13 +196,13 @@ impl LogValidator {
             match ch {
                 ch if ch.is_ascii_alphanumeric() => {
                     let Some(code) = self.extract_code(line) else {
-                        return Err(Self::rais_error(line, "Expected code there.".to_string()));
+                        return Err(Self::rais_error(line, "Expected code there".to_string()));
                     };
 
                     self.consume_colon(line)?;
 
                     let Some(number1) = self.extract_number(line) else {
-                        return Err(Self::rais_error(line, "Expected code there.".to_string()));
+                        return Err(Self::rais_error(line, "Expected code there".to_string()));
                     };
                     self.consume_colon(line)?;
 
@@ -215,7 +213,7 @@ impl LogValidator {
                     if number1 >= number2 {
                         return Err(Self::rais_error(
                             line,
-                            format!("Number in code \"{}\" is not correct.", code),
+                            format!("Number in code \"{}\" is not correct", code),
                         ));
                     }
 
@@ -234,7 +232,7 @@ impl LogValidator {
                     };
                     let _ = line.next();
                     let Some(win) = self.extract_number(line) else {
-                        return Err(Self::rais_error(line, "Expected number here.".to_string()));
+                        return Err(Self::rais_error(line, "Expected number here".to_string()));
                     };
                     total_round_win += win;
 
@@ -250,7 +248,7 @@ impl LogValidator {
                 _ => {
                     return Err(Self::rais_error(
                         line,
-                        format!("Unexpected chracter \"{}\".", ch as char),
+                        format!("Unexpected chracter \"{}\"", ch as char),
                     ));
                 }
             }
@@ -260,7 +258,7 @@ impl LogValidator {
         if total_round_win != 2 * last_win {
             return Err(Self::rais_error(
                 line,
-                format!("Wins are not matching please check the win."),
+                format!("Wins are not matching please check the win"),
             ));
         }
 
