@@ -9,7 +9,6 @@ use std::sync::Arc;
 
 use crate::{
     ValidateResult,
-    cli_progress::ProgressBar,
     error::{Error, RandomLogParseError, Result},
 };
 
@@ -336,48 +335,4 @@ fn random_log_validate<R: BufRead>(
         parsed_round: Some(log_validator.total_round),
         parsed_win: Some(log_validator.total_win),
     })
-}
-
-//TODO: report error properly
-pub fn _cli_validate_random_log(file_path: &str, buf_size: usize) -> ExitCode {
-    let file_size: usize = fs::metadata(file_path)
-        .expect("ERROR: unable to read the the metadata of the file")
-        .len() as usize;
-    let f = File::open(file_path).expect("ERROR: unable to open the file.");
-    let mut reader = BufReader::with_capacity(buf_size, f);
-
-    let stdout = io::stdout();
-    let mut out = BufWriter::new(stdout.lock());
-
-    let mut processed: usize = 0;
-    let mut progress = ProgressBar::new(file_size, 50);
-
-    let mut log_validator = LogValidator::new();
-
-    let mut buf = Vec::<u8>::with_capacity(1024);
-    while let Ok(size) = reader.read_until(b'\n', &mut buf) {
-        if size == 0 {
-            break;
-        }
-        // out.write_all(b"\x1b[2KProcessing: ").expect("ERROR: unable to write to stdout.");
-        // out.write_all(&buf).expect("ERROR: unable to write to stdout.");
-        match log_validator.validate_single_line(&buf, false) {
-            Err(_) => {
-                return ExitCode::FAILURE;
-            }
-            _ => {}
-        }
-
-        processed += size;
-        progress.process_bar(&mut out, processed, 2);
-
-        buf.clear();
-    }
-
-    write!(out, "Total Round: {}\n", log_validator.total_round)
-        .expect("ERROR: unable to write to stdout.");
-    write!(out, "Total Win: {}\n", log_validator.total_win)
-        .expect("ERROR: unable to write to stdout.");
-    out.flush().expect("Unable to flush the stdout");
-    ExitCode::SUCCESS
 }

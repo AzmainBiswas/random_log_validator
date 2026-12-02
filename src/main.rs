@@ -34,7 +34,6 @@ use crate::error::{Error, RandomLogParseError, Result, ScreenLogParseError};
 use crate::log_validator::{random_log_validate_file, random_log_validate_text};
 use crate::screen_validator::{screen_log_validate_file, screen_log_validate_text};
 
-mod cli_progress;
 mod error;
 mod log_validator;
 mod screen_validator;
@@ -893,7 +892,7 @@ async fn resolve_source(dropped: PathBuf, content: String) -> Result<Source> {
         .set_title("choose log file")
         .pick_file()
         .await
-        .ok_or(Error::DialogClosed)?;
+        .ok_or(Error::_DialogClosed)?;
 
     Ok(Source::File(handle.path().to_path_buf()))
 }

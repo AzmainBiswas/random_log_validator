@@ -19,7 +19,7 @@ pub struct ScreenLogParseError {
 
 #[derive(Debug, Clone)]
 pub enum Error {
-    DialogClosed,
+    _DialogClosed,
     IO(Arc<std::io::Error>),
     RandomLogParseError(RandomLogParseError),
     ScreenLogParserError(ScreenLogParseError),
