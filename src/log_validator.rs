@@ -1,11 +1,16 @@
 use std::{
-    fs::{self, File}, io::{self, BufRead, BufReader, BufWriter, Cursor, Write}, path::PathBuf, process::ExitCode,
+    fs::{self, File},
+    io::{self, BufRead, BufReader, BufWriter, Cursor, Write},
+    path::PathBuf,
+    process::ExitCode,
 };
 
 use std::sync::Arc;
 
 use crate::{
-    ValidateResult, cli_progress::ProgressBar, error::{Error, RandomLogParseError, Result},
+    ValidateResult,
+    cli_progress::ProgressBar,
+    error::{Error, RandomLogParseError, Result},
 };
 
 pub struct Line<'a> {
@@ -81,7 +86,7 @@ impl LogValidator {
         })
     }
 
-    pub fn validate_single_line(&mut self, line: &[u8]) -> Result<()> {
+    pub fn validate_single_line(&mut self, line: &[u8], check_win: bool) -> Result<()> {
         let mut line = Line::new(line.trim_ascii());
         if line.peek() == None {
             return Ok(());
@@ -95,7 +100,7 @@ impl LogValidator {
         };
 
         self.consume_semicolon(&mut line)?;
-        self.validate_round(&mut line)?;
+        self.validate_round(&mut line, check_win)?;
         Ok(())
     }
 
@@ -166,11 +171,13 @@ impl LogValidator {
         }
     }
 
-    fn validate_round(&mut self, line: &mut Line) -> Result<()> {
+    fn validate_round(&mut self, line: &mut Line, check_win: bool) -> Result<()> {
+        let mut last_was_win = false;
         let mut total_round_win = 0;
         let mut last_win = 0;
         let mut expected = Expected::Entry;
         while let Some(ch) = line.peek() {
+            last_was_win = false;
             match expected {
                 Expected::Entry if !ch.is_ascii_alphabetic() => {
                     return Err(Self::rais_error(line, "Expected a Entry Code".to_string()));
@@ -238,6 +245,7 @@ impl LogValidator {
 
                     if prev == b';' {
                         last_win += win;
+                        last_was_win = true;
                     }
                     // TODO: determine what to expect. requirement is not clear for this.
                 }
@@ -254,11 +262,17 @@ impl LogValidator {
             }
         }
 
-        //TODO: add a flag wheather to check the wins or not.
-        if total_round_win != 2 * last_win {
+        if !last_was_win {
             return Err(Self::rais_error(
                 line,
-                format!("Wins are not matching please check the win"),
+                "Unable to find total round win".to_string(),
+            ));
+        }
+
+        if total_round_win != 2 * last_win && check_win {
+            return Err(Self::rais_error(
+                line,
+                format!("Wins are not matching please check the wins"),
             ));
         }
 
@@ -268,23 +282,32 @@ impl LogValidator {
     }
 }
 
-pub fn random_log_validate_file(path: &PathBuf, on_progress: &mut dyn FnMut(f32)) -> Result<ValidateResult> {
+pub fn random_log_validate_file(
+    path: &PathBuf,
+    check_win: bool,
+    on_progress: &mut dyn FnMut(f32),
+) -> Result<ValidateResult> {
     let file_size: u64 = fs::metadata(path)
         .map_err(|e| Error::IO(Arc::new(e)))?
         .len();
     let file = File::open(path).map_err(|e| Error::IO(Arc::new(e)))?;
     let reader = BufReader::with_capacity(10 << 10, file);
-    random_log_validate(reader, file_size, on_progress)
+    random_log_validate(reader, file_size, check_win, on_progress)
 }
 
-pub fn random_log_validate_text(text: String, on_progress: &mut dyn FnMut(f32)) -> Result<ValidateResult> {
+pub fn random_log_validate_text(
+    text: String,
+    check_win: bool,
+    on_progress: &mut dyn FnMut(f32),
+) -> Result<ValidateResult> {
     let len = text.len() as u64;
-    random_log_validate(Cursor::new(text), len, on_progress)
+    random_log_validate(Cursor::new(text), len, check_win, on_progress)
 }
 
 fn random_log_validate<R: BufRead>(
     mut reader: R,
     total_bytes: u64,
+    check_win: bool,
     on_progress: &mut dyn FnMut(f32),
 ) -> Result<ValidateResult> {
     on_progress(0.0);
@@ -298,7 +321,7 @@ fn random_log_validate<R: BufRead>(
             break;
         }
 
-        log_validator.validate_single_line(&buf)?;
+        log_validator.validate_single_line(&buf, check_win)?;
         processed += size as u64;
         let percent = ((processed * 100) / total_bytes.max(1)) as u32;
         if last_percent != percent {
@@ -309,8 +332,8 @@ fn random_log_validate<R: BufRead>(
     }
 
     on_progress(1.0);
-    Ok(ValidateResult { 
-        parsed_round: Some(log_validator.total_round), 
+    Ok(ValidateResult {
+        parsed_round: Some(log_validator.total_round),
         parsed_win: Some(log_validator.total_win),
     })
 }
@@ -338,7 +361,7 @@ pub fn _cli_validate_random_log(file_path: &str, buf_size: usize) -> ExitCode {
         }
         // out.write_all(b"\x1b[2KProcessing: ").expect("ERROR: unable to write to stdout.");
         // out.write_all(&buf).expect("ERROR: unable to write to stdout.");
-        match log_validator.validate_single_line(&buf) {
+        match log_validator.validate_single_line(&buf, false) {
             Err(_) => {
                 return ExitCode::FAILURE;
             }

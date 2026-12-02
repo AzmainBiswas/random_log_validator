@@ -1,17 +1,21 @@
-// MIT: Licence
-// Azmain Biswas
-//
-//
-// - [x] Show validation error.
-// - [ ] ERROR(azmain): if win are not present at the end, then also it will pass. fix that.
-// - [x] ERROR(azmain): if round number is not found. then it is not easing errors. in screen log
-// - [ ] Logging System. bup the logs in a file
-//
+/*
+   MIT: Licence
+   Azmain Biswas
+
+   TODO:
+   - [x] Show validation error.
+   - [x] ERROR(azmain): if win are not present at the end, then also it will pass. fix that.
+   - [x] add a button for checking wins.
+   - [x] ERROR(azmain): if round number is not found. then it is not easing errors. in screen log
+   - [ ] cli interface
+   - [ ] Logging System. bup the logs in a file (not nows).
+
+
+*/
 
 use std::path::PathBuf;
 use std::thread;
 
-use iced::alignment::Horizontal;
 use iced::event;
 use iced::futures::{
     SinkExt,
@@ -19,7 +23,7 @@ use iced::futures::{
 };
 use iced::keyboard::{self, Key};
 use iced::widget::{
-    Space, button, column, container, progress_bar, row, scrollable, text, text_editor, tooltip,
+    Space, button, checkbox, column, container, progress_bar, row, scrollable, text, text_editor, tooltip,
 };
 use iced::{Element, Length, Settings, Subscription, Task, Theme};
 use iced_selection::{rich_text, span};
@@ -54,6 +58,7 @@ enum LogType {
 struct App {
     is_dark: bool,
     is_busy: bool,
+    check_win: bool,
     content: text_editor::Content,
     log_result: Option<ValidateResult>,
     log_type: Option<LogType>,
@@ -68,6 +73,7 @@ struct App {
 #[derive(Debug, Clone)]
 enum Message {
     ToggleTheme,
+    ToggleWinCheck(bool),
     ContentAction(text_editor::Action),
     ClickedRandomLogBtn,
     ClickedScreenLogBtn,
@@ -85,6 +91,7 @@ impl Default for App {
         Self {
             is_dark: true,
             is_busy: false,
+            check_win: true,
             content: text_editor::Content::new(),
             log_result: None,
             log_type: None,
@@ -131,11 +138,11 @@ impl App {
     fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::ToggleTheme => {
-                if self.is_dark {
-                    self.is_dark = false
-                } else {
-                    self.is_dark = true
-                }
+                self.is_dark = !self.is_dark;
+                Task::none()
+            }
+            Message::ToggleWinCheck(check) => {
+                self.check_win = check;
                 Task::none()
             }
             Message::Clear => {
@@ -156,13 +163,16 @@ impl App {
                 self.clear_result();
                 self.log_type = Some(LogType::Random);
                 self.is_busy = true;
+                let check_win = self.check_win;
                 let droped = &self.dropped_file;
                 let input_content = &self.content.text();
                 gui_validate_log(
                     droped,
                     input_content,
-                    random_log_validate_file,
-                    random_log_validate_text,
+                    move |pathbuf, on_progress| {
+                        random_log_validate_file(pathbuf, check_win, on_progress)
+                    },
+                    move |text, on_progress| random_log_validate_text(text, check_win, on_progress),
                 )
             }
             Message::ClickedScreenLogBtn => {
@@ -244,6 +254,8 @@ impl App {
 
     fn view(&self) -> Element<'_, Message> {
         let theme_toggle = button("toggle theme").on_press(Message::ToggleTheme);
+        let toggle_win_check = checkbox(self.check_win).label("Win Check").on_toggle(Message::ToggleWinCheck);
+        let top_container = container(row![toggle_win_check, Space::new().width(Length::Fill) ,theme_toggle]);
 
         let log_input = text_editor(&self.content)
             .on_action(Message::ContentAction)
@@ -311,9 +323,7 @@ impl App {
 
         container(
             column![
-                container(theme_toggle)
-                    .width(Length::Fill)
-                    .align_x(Horizontal::Right),
+                top_container,
                 log_input,
                 droped_file,
                 button_container,
@@ -406,7 +416,6 @@ fn message_box<'a>(
         _ => mk_title("Error", text::warning),
     };
 
-    //TODO(azmain): do something with message
     let log: Element<'a, Message> = if log_result.is_some() {
         mk_log_result(log_result.as_ref().unwrap())
     } else if random_log_error.is_some() {
