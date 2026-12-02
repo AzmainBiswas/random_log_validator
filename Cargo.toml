@@ -3,7 +3,11 @@ name    = "random_log_validator"
 version = "0.2.0"
 edition = "2024"
 authors = [ "Azmain Biswas" ]
-license = "MIT"
+license = "GPL-2.0"
+
+[[bin]]
+name = "rlv"
+path = "src/main.rs"
 
 [dependencies]
 serde      = "1.0"
