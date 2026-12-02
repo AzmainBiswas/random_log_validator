@@ -1,12 +1,14 @@
 use std::{
     fs::{self, File},
-    io::{self, BufRead, BufReader, BufWriter, Write},
-    process::ExitCode,
+    io::{BufRead, BufReader, Cursor},
+    path::PathBuf,
 };
 
+use std::sync::Arc;
+
 use crate::{
-    ProgressBar,
-    error::{ParseError, Result},
+    ValidateResult,
+    error::{Error, RandomLogParseError, Result},
 };
 
 pub struct Line<'a> {
@@ -60,6 +62,7 @@ enum Expected {
     None,
 }
 
+#[derive(Debug, Clone)]
 pub struct LogValidator {
     pub total_win: u64,
     pub total_round: u64,
@@ -73,7 +76,15 @@ impl LogValidator {
         }
     }
 
-    pub fn validate_single_line(&mut self, line: &[u8]) -> Result<()> {
+    fn rais_error(line: &Line, message: String) -> Error {
+        Error::RandomLogParseError(RandomLogParseError {
+            line: line.data.to_vec(),
+            error_column: line.curser,
+            message: message,
+        })
+    }
+
+    pub fn validate_single_line(&mut self, line: &[u8], check_win: bool) -> Result<()> {
         let mut line = Line::new(line.trim_ascii());
         if line.peek() == None {
             return Ok(());
@@ -83,12 +94,11 @@ impl LogValidator {
 
         // first parse round;
         if self.extract_number(&mut line).is_none() {
-            self.report_error(&line, "Expected Round Number.");
-            return Err(ParseError::General.into());
+            return Err(Self::rais_error(&line, "Expected Round Number".to_string()));
         };
 
         self.consume_semicolon(&mut line)?;
-        self.validate_round(&mut line)?;
+        self.validate_round(&mut line, check_win)?;
         Ok(())
     }
 
@@ -144,40 +154,43 @@ impl LogValidator {
             Some(found) if found == ch => Ok(()),
             Some(found) => {
                 line.curser -= 1;
-                self.report_error(
-                    &line,
-                    &format!(
+                return Err(Self::rais_error(
+                    line,
+                    format!(
                         "Expected \"{}\" but found \"{}\"",
                         ch as char, found as char
                     ),
-                );
-                return Err(ParseError::General.into());
+                ));
             }
             None => {
                 line.curser -= 1;
-                self.report_error(&line, "Unexpected line end.");
-                return Err(ParseError::General.into());
+                return Err(Self::rais_error(line, "Unexpected line end".to_string()));
             }
         }
     }
 
-    fn validate_round(&mut self, line: &mut Line) -> Result<()> {
+    fn validate_round(&mut self, line: &mut Line, check_win: bool) -> Result<()> {
+        let mut last_was_win = false;
         let mut total_round_win = 0;
         let mut last_win = 0;
         let mut expected = Expected::Entry;
         while let Some(ch) = line.peek() {
+            last_was_win = false;
             match expected {
                 Expected::Entry if !ch.is_ascii_alphabetic() => {
-                    self.report_error(line, "Expected a Entry Code");
-                    return Err(ParseError::General.into());
+                    return Err(Self::rais_error(line, "Expected a Entry Code".to_string()));
                 }
                 Expected::EntryOrWin if !ch.is_ascii_alphabetic() && ch != b'#' => {
-                    self.report_error(line, "Expected a Entry Code or Win");
-                    return Err(ParseError::General.into());
+                    return Err(Self::rais_error(
+                        line,
+                        "Expected a Entry Code or Win".to_string(),
+                    ));
                 }
                 Expected::CommaOrPound if ch != b',' && ch != b'#' => {
-                    self.report_error(line, "Expected \",\" or \"#\" here.");
-                    return Err(ParseError::General.into());
+                    return Err(Self::rais_error(
+                        line,
+                        "Expected \",\" or \"#\" here".to_string(),
+                    ));
                 }
                 _ => {}
             }
@@ -188,29 +201,25 @@ impl LogValidator {
             match ch {
                 ch if ch.is_ascii_alphanumeric() => {
                     let Some(code) = self.extract_code(line) else {
-                        self.report_error(line, "Expected code there.");
-                        return Err(ParseError::General.into());
+                        return Err(Self::rais_error(line, "Expected code there".to_string()));
                     };
 
                     self.consume_colon(line)?;
 
                     let Some(number1) = self.extract_number(line) else {
-                        self.report_error(line, "Expected a Number here");
-                        return Err(ParseError::General.into());
+                        return Err(Self::rais_error(line, "Expected code there".to_string()));
                     };
                     self.consume_colon(line)?;
 
                     let Some(number2) = self.extract_number(line) else {
-                        self.report_error(line, "Expected a Number here");
-                        return Err(ParseError::General.into());
+                        return Err(Self::rais_error(line, "Expected a Number here".to_string()));
                     };
 
                     if number1 >= number2 {
-                        self.report_error(
+                        return Err(Self::rais_error(
                             line,
-                            &format!("Number in code \"{}\" is not correct.", code),
-                        );
-                        return Err(ParseError::General.into());
+                            format!("Number in code \"{}\" is not correct", code),
+                        ));
                     }
 
                     expected = Expected::CommaOrPound;
@@ -221,18 +230,20 @@ impl LogValidator {
                 }
                 b'#' => {
                     let Some(prev) = line.prev() else {
-                        self.report_error(line, "Unexpected Begenning of line");
-                        return Err(ParseError::General.into());
+                        return Err(Self::rais_error(
+                            line,
+                            "Unexpected Begenning of line".to_string(),
+                        ));
                     };
                     let _ = line.next();
                     let Some(win) = self.extract_number(line) else {
-                        self.report_error(line, "Expected number here.");
-                        return Err(ParseError::General.into());
+                        return Err(Self::rais_error(line, "Expected number here".to_string()));
                     };
                     total_round_win += win;
 
                     if prev == b';' {
                         last_win += win;
+                        last_was_win = true;
                     }
                     // TODO: determine what to expect. requirement is not clear for this.
                 }
@@ -241,90 +252,86 @@ impl LogValidator {
                     expected = Expected::EntryOrWin;
                 }
                 _ => {
-                    self.report_error(line, &format!("Unexpected chracter \"{}\".", ch as char));
-                    return Err(ParseError::General.into());
+                    return Err(Self::rais_error(
+                        line,
+                        format!("Unexpected chracter \"{}\"", ch as char),
+                    ));
                 }
             }
         }
 
-        //TODO: add a flag wheather to check the wins or not.
-        if total_round_win != 2 * last_win {
-            self.report_error(
+        if !last_was_win {
+            return Err(Self::rais_error(
                 line,
-                &format!("Wins are not matching please check the win."),
-            );
-            return Err(ParseError::General.into());
+                "Unable to find total round win".to_string(),
+            ));
+        }
+
+        if total_round_win != 2 * last_win && check_win {
+            return Err(Self::rais_error(
+                line,
+                format!("Wins are not matching please check the wins"),
+            ));
         }
 
         self.total_win += last_win as u64;
 
         Ok(())
     }
-
-    fn report_error(&self, line: &Line, massage: &str) {
-        let stderr = std::io::stderr();
-        let mut err = BufWriter::new(stderr.lock());
-
-        err.write_all(b"\x1b[31mERROR:\x1b[0m ")
-            .expect("ERROR: unable to write to stderr");
-        for (i, ch) in line.data.iter().enumerate() {
-            if i == line.curser {
-                err.write_all(b"\x1b[31m")
-                    .expect("ERROR: unable to write to stderr");
-            }
-            err.write(&[*ch]).expect("ERROR: unable to write to stderr");
-            if i == line.curser {
-                err.write_all(b"\x1b[0m")
-                    .expect("ERROR: unable to write to stderr");
-            }
-        }
-        err.write(b"\n").expect("ERROR: unable to write to stderr");
-        write!(err, "\x1b[31mERROR:\x1b[0m {}\n", massage)
-            .expect("ERROR: unable to write to stderr");
-
-        err.flush().expect("ERROR: unable to flush stderr");
-    }
 }
 
-pub fn validate_random_log(file_path: &str, buf_size: usize) -> ExitCode {
-    let file_size: usize = fs::metadata(file_path)
-        .expect("ERROR: unable to read the the metadata of the file")
-        .len() as usize;
-    let f = File::open(file_path).expect("ERROR: unable to open the file.");
-    let mut reader = BufReader::with_capacity(buf_size, f);
+pub fn random_log_validate_file(
+    path: &PathBuf,
+    check_win: bool,
+    on_progress: &mut dyn FnMut(f32),
+) -> Result<ValidateResult> {
+    let file_size: u64 = fs::metadata(path)
+        .map_err(|e| Error::IO(Arc::new(e)))?
+        .len();
+    let file = File::open(path).map_err(|e| Error::IO(Arc::new(e)))?;
+    let reader = BufReader::with_capacity(10 << 10, file);
+    random_log_validate(reader, file_size, check_win, on_progress)
+}
 
-    let stdout = io::stdout();
-    let mut out = BufWriter::new(stdout.lock());
+pub fn random_log_validate_text(
+    text: String,
+    check_win: bool,
+    on_progress: &mut dyn FnMut(f32),
+) -> Result<ValidateResult> {
+    let len = text.len() as u64;
+    random_log_validate(Cursor::new(text), len, check_win, on_progress)
+}
 
-    let mut processed: usize = 0;
-    let mut progress = ProgressBar::new(file_size, 50);
-
+fn random_log_validate<R: BufRead>(
+    mut reader: R,
+    total_bytes: u64,
+    check_win: bool,
+    on_progress: &mut dyn FnMut(f32),
+) -> Result<ValidateResult> {
+    on_progress(0.0);
+    let mut last_percent: u32 = 0;
+    let mut processed: u64 = 0;
     let mut log_validator = LogValidator::new();
-
     let mut buf = Vec::<u8>::with_capacity(1024);
+
     while let Ok(size) = reader.read_until(b'\n', &mut buf) {
         if size == 0 {
             break;
         }
-        // out.write_all(b"\x1b[2KProcessing: ").expect("ERROR: unable to write to stdout.");
-        // out.write_all(&buf).expect("ERROR: unable to write to stdout.");
-        match log_validator.validate_single_line(&buf) {
-            Err(_) => {
-                return ExitCode::FAILURE;
-            }
-            _ => {}
+
+        log_validator.validate_single_line(&buf, check_win)?;
+        processed += size as u64;
+        let percent = ((processed * 100) / total_bytes.max(1)) as u32;
+        if last_percent != percent {
+            last_percent = percent;
+            on_progress(percent as f32 / 100.0);
         }
-
-        processed += size;
-        progress.process_bar(&mut out, processed, 2);
-
         buf.clear();
     }
 
-    write!(out, "Total Round: {}\n", log_validator.total_round)
-        .expect("ERROR: unable to write to stdout.");
-    write!(out, "Total Win: {}\n", log_validator.total_win)
-        .expect("ERROR: unable to write to stdout.");
-    out.flush().expect("Unable to flush the stdout");
-    ExitCode::SUCCESS
+    on_progress(1.0);
+    Ok(ValidateResult {
+        parsed_round: Some(log_validator.total_round),
+        parsed_win: Some(log_validator.total_win),
+    })
 }
