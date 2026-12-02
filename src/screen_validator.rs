@@ -1,10 +1,7 @@
-use std::{
-    fs::{self, File},
-    io::{self, BufRead, BufReader, BufWriter, Cursor, Write},
-    path::PathBuf,
-    process::ExitCode,
-    sync::Arc,
-};
+use std::fs::{self, File};
+use std::io::{BufRead, BufReader, Cursor};
+use std::path::PathBuf;
+use std::sync::Arc;
 
 use serde::de::IgnoredAny;
 use serde_json;

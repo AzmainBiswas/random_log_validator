@@ -1,8 +1,7 @@
 use std::{
     fs::{self, File},
-    io::{self, BufRead, BufReader, BufWriter, Cursor, Write},
+    io::{BufRead, BufReader, Cursor},
     path::PathBuf,
-    process::ExitCode,
 };
 
 use std::sync::Arc;
