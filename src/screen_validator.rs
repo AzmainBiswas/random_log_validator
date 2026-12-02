@@ -12,7 +12,7 @@ use serde_json;
 use crate::{
     ValidateResult,
     cli_progress::ProgressBar,
-    error::{Error, Result, ScreenLogParserError},
+    error::{Error, Result, ScreenLogParseError},
 };
 
 pub struct ScreenValidator {
@@ -31,7 +31,7 @@ impl ScreenValidator {
     }
 
     fn rais_error(data: &[u8], line: usize, column: usize, msg: &str) -> Error {
-        Error::ScreenLogParserError(ScreenLogParserError {
+        Error::ScreenLogParserError(ScreenLogParseError {
             data: data.to_vec(),
             error_line: line,
             error_column: column,
@@ -198,7 +198,7 @@ fn screen_log_validate<R: BufRead>(
     );
 
     if buf_trash.len() != 0 {
-        return Err(Error::ScreenLogParserError(ScreenLogParserError {
+        return Err(Error::ScreenLogParserError(ScreenLogParseError {
             data: buf_trash,
             error_line: 0,
             error_column: 0,

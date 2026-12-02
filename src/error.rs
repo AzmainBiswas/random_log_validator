@@ -10,7 +10,7 @@ pub struct RandomLogParseError {
 }
 
 #[derive(Debug, Clone)]
-pub struct ScreenLogParserError { 
+pub struct ScreenLogParseError { 
     pub data: Vec<u8>, 
     pub error_line: usize, 
     pub error_column: usize, 
@@ -22,7 +22,7 @@ pub enum Error {
     DialogClosed,
     IO(Arc<std::io::Error>),
     RandomLogParseError(RandomLogParseError),
-    ScreenLogParserError(ScreenLogParserError),
+    ScreenLogParserError(ScreenLogParseError),
     Other(&'static str)
 }
 

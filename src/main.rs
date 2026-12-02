@@ -1,19 +1,20 @@
 /*
-   MIT: Licence
-   Azmain Biswas
+MIT: Licence
+Azmain Biswas
 
-   TODO:
-   - [x] Show validation error.
-   - [x] ERROR(azmain): if win are not present at the end, then also it will pass. fix that.
-   - [x] add a button for checking wins.
-   - [x] ERROR(azmain): if round number is not found. then it is not easing errors. in screen log
-   - [ ] cli interface
-   - [ ] Logging System. bup the logs in a file (not nows).
-
+TODO:
+    - [x] cli interface
+    - [x] Show validation error.
+    - [x] ERROR(azmain): if win are not present at the end, then also it will pass. fix that.
+    - [x] add a button for checking wins.
+    - [x] ERROR(azmain): if round number is not found. then it is not easing errors. in screen log
+    - [ ] Logging System. bup the logs in a file (not nows).
 
 */
 
+use std::io::Write;
 use std::path::PathBuf;
+use std::process::ExitCode;
 use std::thread;
 
 use iced::event;
@@ -23,12 +24,13 @@ use iced::futures::{
 };
 use iced::keyboard::{self, Key};
 use iced::widget::{
-    Space, button, checkbox, column, container, progress_bar, row, scrollable, text, text_editor, tooltip,
+    Space, button, checkbox, column, container, progress_bar, row, scrollable, text, text_editor,
+    tooltip,
 };
 use iced::{Element, Length, Settings, Subscription, Task, Theme};
 use iced_selection::{rich_text, span};
 
-use crate::error::{Error, RandomLogParseError, Result, ScreenLogParserError};
+use crate::error::{Error, RandomLogParseError, Result, ScreenLogParseError};
 use crate::log_validator::{random_log_validate_file, random_log_validate_text};
 use crate::screen_validator::{screen_log_validate_file, screen_log_validate_text};
 
@@ -37,7 +39,212 @@ mod error;
 mod log_validator;
 mod screen_validator;
 
-fn main() -> iced::Result {
+fn main() -> ExitCode {
+    let mut args: Vec<String> = std::env::args().collect();
+    if args.len() > 1 {
+        return cli_app(&mut args);
+    }
+    ExitCode::SUCCESS
+}
+
+enum CliLogType {
+    Random,
+    Screen,
+}
+
+struct CliArgs {
+    program: String,
+    help: bool,
+    log_type: Option<CliLogType>,
+    win_check: bool,
+    file_path: Option<String>,
+}
+
+fn cli_parse_arg(cli_args: &mut Vec<String>) -> CliArgs {
+    let mut args: CliArgs = CliArgs {
+        program: cli_args.remove(0),
+        help: false,
+        log_type: None,
+        win_check: true,
+        file_path: None,
+    };
+
+    for arg in cli_args.into_iter() {
+        if arg.starts_with("-") {
+            match arg.as_str() {
+                "-h" => args.help = true,
+                "-r" => args.log_type = Some(CliLogType::Random),
+                "-s" => args.log_type = Some(CliLogType::Screen),
+                "-w" => args.win_check = false,
+                _ => {
+                    args.help = false;
+                    args.log_type = None;
+                    args.win_check = true;
+                    args.file_path = None;
+                }
+            }
+        } else {
+            args.file_path = Some(arg.to_string());
+        }
+    }
+
+    args
+}
+
+fn cli_app(args: &mut Vec<String>) -> ExitCode {
+    let args = cli_parse_arg(args);
+
+    if args.help {
+        cli_usage(&args.program);
+        return ExitCode::FAILURE;
+    }
+
+    let path = match args.file_path.map(|f| PathBuf::from(f)) {
+        Some(p) => p,
+        None => {
+            eprintln!("ERROR: please provide a file path");
+            cli_usage(&args.program);
+            return ExitCode::FAILURE;
+        }
+    };
+
+    match args.log_type {
+        Some(CliLogType::Random) => {
+            return cli_validate_log(&path, 30, move |file_path, on_progress| {
+                random_log_validate_file(file_path, args.win_check, on_progress)
+            });
+        }
+        Some(CliLogType::Screen) => {
+            return cli_validate_log(&path, 30, screen_log_validate_file);
+        }
+        None => {
+            eprintln!("ERROR: proveide -r/-s for random log / screen log");
+            cli_usage(&args.program);
+            return ExitCode::FAILURE;
+        }
+    }
+}
+
+fn cli_usage(program: &str) {
+    println!("USAGE: {} <OPTIONS> [file_path]", program);
+    println!("     OPTIONS:");
+    println!("             -r    validate random log file.");
+    println!("             -s    validate screen log file.");
+    println!("             -w    won't check wins for validate random log.");
+    println!("             -h    help");
+}
+
+fn cli_progress(percent: f32, bar_len: u32, out: &mut std::io::StdoutLock<'_>) {
+    let percent = percent.clamp(0.0, 1.0);
+    let filled = (percent * bar_len as f32) as usize;
+    let bar_len = bar_len as usize;
+    let bar = "=".repeat(filled) + &" ".repeat(bar_len - filled);
+
+    write!(out, "\x1b[2KProgress [{bar}] {:3.0}%\r", percent * 100.0)
+        .expect("Failed to write progress");
+    out.flush().expect("Failed to flush progress");
+}
+
+fn cli_validate_log<FnFile>(droped_path: &PathBuf, bar_len: u32, validate_file: FnFile) -> ExitCode
+where
+    FnFile: FnOnce(&PathBuf, &mut dyn FnMut(f32)) -> Result<ValidateResult> + Send + 'static,
+{
+    let stdout = std::io::stdout();
+    let mut out_lock = stdout.lock();
+
+    let stderr = std::io::stderr();
+    let mut err_lock = stderr.lock();
+
+    let mut on_progress = |p: f32| {
+        cli_progress(p, bar_len, &mut out_lock);
+    };
+
+    match validate_file(droped_path, &mut on_progress) {
+        Ok(ValidateResult {
+            parsed_round,
+            parsed_win,
+        }) => {
+            let round = parsed_round.expect("unable to extract total round.");
+            out_lock.write(b"\n\n").expect("Failed to write to stdout");
+            write!(out_lock, "Parsed Round: {round}\n").expect("Failed to write round number");
+            if parsed_win.is_some() {
+                write!(out_lock, "Parsed Win: {w}", w = parsed_win.unwrap())
+                    .expect("Failed to write round win");
+            }
+        }
+        Err(e) => {
+            match e {
+                Error::RandomLogParseError(err) => cli_write_random_log_error(err, &mut err_lock),
+                Error::ScreenLogParserError(err) => cli_write_screen_log_error(err, &mut err_lock),
+                Error::IO(err) => cli_write_error_msg(err.to_string(), &mut err_lock),
+                Error::Other(err) => cli_write_error_msg(format!("(Other) {}", err), &mut err_lock),
+                _ => cli_write_error_msg("unexpected error".to_string(), &mut err_lock),
+            }
+            return ExitCode::FAILURE;
+        }
+    }
+
+    ExitCode::SUCCESS
+}
+
+fn cli_write_error_msg(err: String, err_out: &mut std::io::StderrLock<'_>) {
+    err_out.write(b"\n").expect("Failed to write to stderr");
+    write!(err_out, "\x1b[31mERROR:\x1b[0m {}\n", err).expect("Failed to write to stderr");
+    err_out.flush().expect("Failed to flush stderr");
+}
+
+fn cli_write_screen_log_error(err: ScreenLogParseError, err_out: &mut std::io::StderrLock<'_>) {
+    let text = std::str::from_utf8(&err.data).unwrap_or("<EOL>");
+    let mut buf = String::with_capacity(256);
+    if err.error_line != 0 {
+        for (i, line) in text.lines().enumerate() {
+            if i + 1 == err.error_line {
+                buf.push_str("\x1b[31m");
+                buf.push_str(line);
+                buf.push('\n');
+                let mut indicator: String = line
+                    .chars()
+                    .take(err.error_column.saturating_sub(1))
+                    .map(|c| if c == '\t' { '\t' } else { '-' })
+                    .collect();
+                indicator.push('^');
+                buf.push_str(&indicator);
+                buf.push_str("\x1b[0m");
+            } else {
+                buf.push_str(line);
+            }
+            buf.push('\n');
+        }
+    } else {
+    }
+
+    err_out.write(b"\n\n").expect("Failed to write to stderr");
+    write!(err_out, "{}", buf).expect("Failed to write to stderr");
+    write!(err_out, "\x1b[31mERROR:\x1b[0m {}\n", err.message).expect("Failed to write to stderr");
+    err_out.flush().expect("Failed to flush stderr");
+}
+
+fn cli_write_random_log_error(err: RandomLogParseError, err_out: &mut std::io::StderrLock<'_>) {
+    let line = &err.line;
+    let error_col = err.error_column.min(line.len());
+
+    let (pre, rest) = line.split_at(error_col);
+    let (bad, post) = rest.split_at(rest.len().min(1));
+
+    let error_char = match bad.first() {
+        Some(&b) => char::from(b).to_string(),
+        None => "<EOL>".to_string(),
+    };
+
+    err_out.write(b"\n\n").expect("Failed to write to stderr");
+    err_out.write_all(pre).expect("Failed to write to stderr");
+    write!(err_out, "\n\x1b[31m{}\x1b[0m\n", error_char).expect("Failed to write to stderr");
+    err_out.write_all(post).expect("Failed to write to stderr");
+    write!(err_out, "\x1b[31mERROR:\x1b[0m {}\n", err.message).expect("Failed to write to stderr");
+    err_out.flush().expect("Failed to flush stderr");
+}
+
+fn main2() -> iced::Result {
     iced::application(App::default, App::update, App::view)
         .title(App::title)
         .resizable(true)
@@ -52,7 +259,7 @@ enum LogType {
     Screen,
     ErrorRandomLog,
     ErrorScreenLog,
-    IoError,
+    IoLog,
 }
 
 struct App {
@@ -63,7 +270,7 @@ struct App {
     log_result: Option<ValidateResult>,
     log_type: Option<LogType>,
     random_log_error: Option<RandomLogParseError>,
-    screen_log_error: Option<ScreenLogParserError>,
+    screen_log_error: Option<ScreenLogParseError>,
     io_error_message: Option<String>,
     dropped_file: PathBuf,
     finished_file: Option<PathBuf>,
@@ -206,11 +413,16 @@ impl App {
                                 self.log_type = Some(LogType::ErrorScreenLog);
                             }
                             Error::IO(io_error) => {
-                                self.log_type = Some(LogType::IoError);
+                                self.log_type = Some(LogType::IoLog);
                                 self.io_error_message = Some(format!(
-                                    "Error: while in file: {e}",
+                                    "Error(IO): while in file: {e}",
                                     e = io_error.get_ref().unwrap()
                                 ));
+                            }
+                            Error::Other(msg) => {
+                                // it wont come here but still
+                                self.log_type = Some(LogType::IoLog);
+                                self.io_error_message = Some(format!("Error(other): {msg}",));
                             }
                             //TODO(azmain): put it in a log file
                             _ => {}
@@ -254,8 +466,14 @@ impl App {
 
     fn view(&self) -> Element<'_, Message> {
         let theme_toggle = button("toggle theme").on_press(Message::ToggleTheme);
-        let toggle_win_check = checkbox(self.check_win).label("Win Check").on_toggle(Message::ToggleWinCheck);
-        let top_container = container(row![toggle_win_check, Space::new().width(Length::Fill) ,theme_toggle]);
+        let toggle_win_check = checkbox(self.check_win)
+            .label("Win Check")
+            .on_toggle(Message::ToggleWinCheck);
+        let top_container = container(row![
+            toggle_win_check,
+            Space::new().width(Length::Fill),
+            theme_toggle
+        ]);
 
         let log_input = text_editor(&self.content)
             .on_action(Message::ContentAction)
@@ -384,8 +602,8 @@ fn message_box<'a>(
     log_result: &'a Option<ValidateResult>,
     log_type: &'a Option<LogType>,
     random_log_error: &'a Option<RandomLogParseError>,
-    screen_log_error: &'a Option<ScreenLogParserError>,
-    io_error_massage: &'a Option<String>,
+    screen_log_error: &'a Option<ScreenLogParseError>,
+    other_error_massage: &'a Option<String>,
     file_path: Option<&'a PathBuf>,
     theme: &Theme,
 ) -> Element<'a, Message> {
@@ -422,17 +640,17 @@ fn message_box<'a>(
         mk_random_log_error(random_log_error.as_ref().unwrap(), theme)
     } else if screen_log_error.is_some() {
         mk_screen_log_error(screen_log_error.as_ref().unwrap(), theme)
-    } else if io_error_massage.is_some() {
-        mk_io_error(io_error_massage.as_ref().unwrap(), theme)
+    } else if other_error_massage.is_some() {
+        mk_other_error(other_error_massage.as_ref().unwrap(), theme)
     } else {
-        mk_io_error("Error", theme)
+        mk_other_error("Error", theme)
     };
 
     column![title, file_name, log].spacing(10).into()
 }
 
 // io_error_massage: &Option<String>,
-fn mk_io_error<'a>(msg: &'a str, theme: &Theme) -> Element<'a, Message> {
+fn mk_other_error<'a>(msg: &'a str, theme: &Theme) -> Element<'a, Message> {
     let warning = theme.palette().warning;
     let mono = iced::Font::MONOSPACE;
     let bold = iced::Font {
@@ -459,8 +677,8 @@ fn mk_io_error<'a>(msg: &'a str, theme: &Theme) -> Element<'a, Message> {
     .into()
 }
 
-fn mk_screen_log_error<'a>(err: &'a ScreenLogParserError, theme: &Theme) -> Element<'a, Message> {
-    let text = std::str::from_utf8(&err.data).unwrap_or("<EOF>");
+fn mk_screen_log_error<'a>(err: &'a ScreenLogParseError, theme: &Theme) -> Element<'a, Message> {
+    let text = std::str::from_utf8(&err.data).unwrap_or("<EOL>");
 
     let warning = theme.palette().warning;
     let mono = iced::Font::MONOSPACE;
