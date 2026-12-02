@@ -14,7 +14,7 @@ pub struct ScreenLogParserError {
     pub data: Vec<u8>, 
     pub error_line: usize, 
     pub error_column: usize, 
-    pub maessage: String 
+    pub message: String 
 }
 
 #[derive(Debug, Clone)]

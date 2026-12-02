@@ -10,7 +10,9 @@ use serde::de::IgnoredAny;
 use serde_json;
 
 use crate::{
-    ValidateResult, cli_progress::ProgressBar, error::{Error, Result, ScreenLogParserError},
+    ValidateResult,
+    cli_progress::ProgressBar,
+    error::{Error, Result, ScreenLogParserError},
 };
 
 pub struct ScreenValidator {
@@ -33,7 +35,7 @@ impl ScreenValidator {
             data: data.to_vec(),
             error_line: line,
             error_column: column,
-            maessage: msg.to_string(),
+            message: msg.to_string(),
         })
     }
 
@@ -180,6 +182,33 @@ fn screen_log_validate<R: BufRead>(
         if screen_validator.clear_buf {
             buf.clear();
         }
+    }
+
+    let start = buf.len().saturating_sub(300);
+
+    let mut buf_trash = Vec::with_capacity(304);
+    if start != 0 {
+        buf_trash.extend_from_slice(b"... ");
+    }
+    buf_trash.extend(
+        buf[start..]
+            .iter()
+            .copied()
+            .filter(|b| !b.is_ascii_whitespace()),
+    );
+
+    if buf_trash.len() != 0 {
+        return Err(Error::ScreenLogParserError(ScreenLogParserError {
+            data: buf_trash,
+            error_line: 0,
+            error_column: 0,
+            message: "Could not parse screen log: No valid rounds detected.
+
+Please verify that your log follows this structure for every round:
+  <valid JSON>
+  [===== Round 1 =====]"
+                .to_string(),
+        }));
     }
 
     on_progress(1.0);
