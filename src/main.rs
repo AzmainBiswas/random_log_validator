@@ -2,9 +2,9 @@
 // Azmain Biswas
 //
 //
-// - [ ] Show validation error.
+// - [x] Show validation error.
 // - [ ] ERROR(azmain): if win are not present at the end, then also it will pass. fix that.
-// - [ ] ERROR(azmain): if round number is not found. then it is not easing errors. in screen log
+// - [x] ERROR(azmain): if round number is not found. then it is not easing errors. in screen log
 // - [ ] Logging System. bup the logs in a file
 //
 
@@ -251,7 +251,7 @@ impl App {
             .wrapping(text::Wrapping::Glyph)
             .font(iced::Font::MONOSPACE)
             .min_height(100)
-            .max_height(200)
+            .max_height(250)
             .padding(10);
 
         let random_log_submit = action_button(
@@ -279,7 +279,7 @@ impl App {
                     .padding(10),
                 tooltip::Position::FollowCursor,
             ))
-            .center(Length::Fill)
+            .center_x(Length::Fill)
             .into()
         };
 
@@ -288,7 +288,7 @@ impl App {
                 .spacing(10)
                 .padding(10),
         )
-        .center(Length::Fill);
+        .center_x(Length::Fill);
 
         let progress: Element<'_, Message> = if self.progress == 0.0 {
             Space::new().into()
@@ -296,7 +296,6 @@ impl App {
             progress_bar(0.0..=1.0, self.progress).girth(20).into()
         };
 
-        //fix: chnage every function
         let log_message = message_box(
             self.is_busy,
             &self.log_result,
@@ -310,7 +309,7 @@ impl App {
 
         let message_container = container(log_message).padding(10);
 
-        scrollable(
+        container(
             column![
                 container(theme_toggle)
                     .width(Length::Fill)
@@ -362,11 +361,10 @@ fn mk_title<'a>(
                 weight: iced::font::Weight::Bold,
                 ..iced::Font::MONOSPACE
             })
-            .size(28)
+            .size(25)
             .style(style),
     )
-    .padding(10)
-    .center(Length::Fill)
+    // .center_x(Length::Fill)
     .into()
 }
 
@@ -408,69 +406,141 @@ fn message_box<'a>(
         _ => mk_title("Error", text::warning),
     };
 
-    // screen_log_error: &Option<ScreenLogParserError>,
-    // io_error_massage: &Option<String>,
     //TODO(azmain): do something with message
-    let mut log: Element<'a, Message> = Space::new().into();
-    if log_result.is_some() {
-        log = mk_log_result(log_result.as_ref().unwrap());
+    let log: Element<'a, Message> = if log_result.is_some() {
+        mk_log_result(log_result.as_ref().unwrap())
     } else if random_log_error.is_some() {
-        log = mk_random_log_error(random_log_error.as_ref().unwrap(), theme);
-    }
+        mk_random_log_error(random_log_error.as_ref().unwrap(), theme)
+    } else if screen_log_error.is_some() {
+        mk_screen_log_error(screen_log_error.as_ref().unwrap(), theme)
+    } else if io_error_massage.is_some() {
+        mk_io_error(io_error_massage.as_ref().unwrap(), theme)
+    } else {
+        mk_io_error("Error", theme)
+    };
 
     column![title, file_name, log].spacing(10).into()
 }
 
-// random_log_error: &Option<RandomLogParseError>,
-fn mk_random_log_error<'a>(
-    random_log_error: &'a RandomLogParseError,
-    theme: &Theme,
-) -> Element<'a, Message> {
-    let mut vec = Vec::new();
+// io_error_massage: &Option<String>,
+fn mk_io_error<'a>(msg: &'a str, theme: &Theme) -> Element<'a, Message> {
     let warning = theme.palette().warning;
-    let line = &random_log_error.line;
-    let error_col = random_log_error.error_column.min(line.len());
+    let mono = iced::Font::MONOSPACE;
+    let bold = iced::Font {
+        weight: iced::font::Weight::Bold,
+        ..mono
+    };
+
+    let spans = vec![
+        span("Error: ").font(bold).color(warning),
+        span(msg).font(mono),
+    ];
+
+    container(
+        scrollable(
+            rich_text(spans)
+                .on_link_click(iced::never)
+                .wrapping(text::Wrapping::Glyph)
+                .width(Length::Fill),
+        )
+        .width(Length::Fill),
+    )
+    .style(container::bordered_box)
+    .padding(10)
+    .into()
+}
+
+fn mk_screen_log_error<'a>(err: &'a ScreenLogParserError, theme: &Theme) -> Element<'a, Message> {
+    let text = std::str::from_utf8(&err.data).unwrap_or("<EOF>");
+
+    let warning = theme.palette().warning;
+    let mono = iced::Font::MONOSPACE;
+    let bold = iced::Font {
+        weight: iced::font::Weight::Bold,
+        ..mono
+    };
+    let mut spans = Vec::new();
+
+    if err.error_line != 0 {
+        for (i, line) in text.lines().enumerate() {
+            if i + 1 == err.error_line {
+                spans.push(span(line).font(bold).color(warning));
+                spans.push(span("\n"));
+
+                let mut indicator: String = line
+                    .chars()
+                    .take(err.error_column.saturating_sub(1))
+                    .map(|c| if c == '\t' { '\t' } else { '-' })
+                    .collect();
+                indicator.push('^');
+                spans.push(span(indicator).font(bold).color(warning));
+            } else {
+                spans.push(span(line).font(mono));
+            }
+            spans.push(span("\n"));
+        }
+    } else {
+        spans.push(span(text).font(mono).color(warning))
+    }
+    spans.push(span("\n\n"));
+    spans.push(span("Error: ").font(bold).color(warning));
+    spans.push(span(&err.message).font(mono));
+
+    container(
+        scrollable(
+            rich_text(spans)
+                .on_link_click(iced::never)
+                .wrapping(text::Wrapping::Glyph)
+                .width(Length::Fill),
+        )
+        .width(Length::Fill),
+    )
+    .style(container::bordered_box)
+    .padding(10)
+    .into()
+}
+
+// random_log_error: &Option<RandomLogParseError>,
+fn mk_random_log_error<'a>(err: &'a RandomLogParseError, theme: &Theme) -> Element<'a, Message> {
+    let warning = theme.palette().warning;
+    let bold = iced::Font {
+        weight: iced::font::Weight::Semibold,
+        ..iced::Font::MONOSPACE
+    };
+    let line = &err.line;
+    let error_col = err.error_column.min(line.len());
 
     let (pre, rest) = line.split_at(error_col);
     let (bad, post) = rest.split_at(rest.len().min(1));
 
     let pre_err = std::str::from_utf8(&pre).unwrap();
     let post_err = std::str::from_utf8(&post).unwrap();
-    
+
     let error_char = match bad.first() {
         Some(&b) => char::from(b).to_string(),
         None => "<EOL>".to_string(),
     };
 
-    vec.push(span(pre_err));
-    vec.push(
+    let spans = vec![
+        span(pre_err).font(iced::Font::MONOSPACE),
         span(format!("\n{}\n", error_char))
-            .font(iced::Font {
-                weight: iced::font::Weight::Semibold,
-                ..iced::Font::MONOSPACE
-            })
+            .font(bold)
             .color(warning),
-    );
-    vec.push(span(post_err));
-
-    vec.push(span("\n\n"));
-    vec.push(
-        span("Error: ")
-            .font(iced::Font {
-                weight: iced::font::Weight::Semibold,
-                ..iced::Font::MONOSPACE
-            })
-            .color(warning),
-    );
-    vec.push(span(&random_log_error.message));
-    vec.push(span("."));
+        span(post_err).font(iced::Font::MONOSPACE),
+        span("\n\n"),
+        span("Error: ").font(bold).color(warning),
+        span(&err.message).font(iced::Font::MONOSPACE),
+        span(".").font(iced::Font::MONOSPACE),
+    ];
 
     container(
-        rich_text(vec)
-            .font(iced::Font::MONOSPACE)
-            .on_link_click(iced::never)
-            .wrapping(text::Wrapping::Glyph)
-            .width(Length::Fill),
+        scrollable(
+            rich_text(spans)
+                .on_link_click(iced::never)
+                .wrapping(text::Wrapping::Glyph)
+                .width(Length::Fill),
+        )
+        .width(Length::Fill),
     )
     .style(container::bordered_box)
     .padding(10)
