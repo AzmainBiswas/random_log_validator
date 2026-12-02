@@ -179,9 +179,9 @@ impl App {
                 )
             }
             Message::LogValidationDone { log, file } => {
+                self.dropped_file.clear();
                 match log {
                     Ok(log) => {
-                        self.dropped_file.clear();
                         self.log_result = Some(log);
                         self.finished_file = file;
                     }
@@ -252,6 +252,7 @@ impl App {
         let toggle_win_check = checkbox(self.check_win)
             .label("Win Check")
             .on_toggle(Message::ToggleWinCheck);
+
         let top_container = container(row![
             toggle_win_check,
             Space::new().width(Length::Fill),
@@ -267,20 +268,8 @@ impl App {
             .max_height(250)
             .padding(10);
 
-        let random_log_submit = action_button(
-            "random log",
-            "validate random log",
-            self.is_busy,
-            Message::ClickedRandomLogBtn,
-        );
-        let screen_log_submit = action_button(
-            "screen log",
-            "validate screen log",
-            self.is_busy,
-            Message::ClickedScreenLogBtn,
-        );
-        let droped_file: Element<'_, Message> = if self.dropped_file.is_empty() {
-            Space::new().into()
+        let input_or_file: Element<'_, Message> = if self.dropped_file.is_empty() {
+            log_input.into()
         } else {
             let path = self.dropped_file.display().to_string();
             container(tooltip(
@@ -295,6 +284,19 @@ impl App {
             .center_x(Length::Fill)
             .into()
         };
+
+        let random_log_submit = action_button(
+            "random log",
+            "validate random log",
+            self.is_busy,
+            Message::ClickedRandomLogBtn,
+        );
+        let screen_log_submit = action_button(
+            "screen log",
+            "validate screen log",
+            self.is_busy,
+            Message::ClickedScreenLogBtn,
+        );
 
         let button_container = container(
             row![random_log_submit, screen_log_submit]
@@ -325,13 +327,12 @@ impl App {
         container(
             column![
                 top_container,
-                log_input,
-                droped_file,
+                input_or_file,
                 button_container,
                 progress,
                 message_container
             ]
-            .spacing(10)
+            .spacing(5)
             .padding(10),
         )
         .into()
