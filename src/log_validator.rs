@@ -6,10 +6,7 @@ use std::{
 
 use std::sync::Arc;
 
-use crate::{
-    ValidateResult,
-    error::{Error, RandomLogParseError, Result},
-};
+use crate::general_types::{Error, RandomLogParseError, Result, ValidateResult};
 
 pub struct Line<'a> {
     pub data: &'a [u8],

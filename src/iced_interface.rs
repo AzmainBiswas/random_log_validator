@@ -1,5 +1,4 @@
 use std::path::PathBuf;
-use std::process::ExitCode;
 use std::thread;
 
 use iced::event;
@@ -15,26 +14,19 @@ use iced::widget::{
 use iced::{Element, Length, Settings, Subscription, Task, Theme};
 use iced_selection::{rich_text, span};
 
-use crate::ValidateResult;
-use crate::error::{Error, RandomLogParseError, Result, ScreenLogParseError};
+use crate::general_types::ValidateResult;
+use crate::general_types::{Error, RandomLogParseError, Result, ScreenLogParseError};
 use crate::log_validator::{random_log_validate_file, random_log_validate_text};
 use crate::screen_validator::{screen_log_validate_file, screen_log_validate_text};
 
-pub fn run_gui() -> ExitCode {
-    match iced::application(App::default, App::update, App::view)
+pub fn run_gui() -> iced::Result {
+    iced::application(App::default, App::update, App::view)
         .title(App::title)
         .resizable(true)
         .theme(App::theme)
         .subscription(App::subscription)
         .settings(Settings::default())
         .run()
-    {
-        Ok(_) => ExitCode::SUCCESS,
-        Err(e) => {
-            eprintln!("ERROR: can't run app {e}");
-            ExitCode::FAILURE
-        }
-    }
 }
 
 enum LogType {
@@ -45,7 +37,7 @@ enum LogType {
     IoLog,
 }
 
-pub struct App {
+struct App {
     is_dark: bool,
     is_busy: bool,
     check_win: bool,

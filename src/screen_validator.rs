@@ -6,10 +6,7 @@ use std::sync::Arc;
 use serde::de::IgnoredAny;
 use serde_json;
 
-use crate::{
-    ValidateResult,
-    error::{Error, Result, ScreenLogParseError},
-};
+use crate::general_types::{Error, Result, ScreenLogParseError, ValidateResult};
 
 pub struct ScreenValidator {
     total_round: u64,

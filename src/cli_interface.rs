@@ -1,11 +1,12 @@
-use std::{path::PathBuf, process::ExitCode};
 use std::io::Write;
+use std::{path::PathBuf, process::ExitCode};
 
+use crate::general_types::ValidateResult;
+use crate::general_types::{
+    Error, RandomLogParseError, ScreenLogParseError, Result,
+};
 use crate::log_validator::random_log_validate_file;
 use crate::screen_validator::screen_log_validate_file;
-use crate::ValidateResult;
-use crate::error::{Error, RandomLogParseError, Result, ScreenLogParseError};
-
 
 enum CliLogType {
     Random,

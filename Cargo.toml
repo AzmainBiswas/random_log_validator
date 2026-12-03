@@ -3,15 +3,20 @@ name    = "random_log_validator"
 version = "0.2.0"
 edition = "2024"
 authors = [ "Azmain Biswas" ]
-license = "GPL-2.0"
+license = "MIT"
+autobins = false
 
 [[bin]]
 name = "rlv"
-path = "src/main.rs"
+path = "src/bin/gui.rs"
+
+[[bin]]
+name = "rlv-cli"
+path = "src/bin/cli.rs"
 
 [dependencies]
 serde      = "1.0"
 serde_json = "1.0.154"
-iced       = { version = "0.14", features = ["debug", "tokio"] }
+iced       = { version = "0.14", features = ["tokio"] }
 iced_selection = "0.5.0"
 rfd        = "0.18"
